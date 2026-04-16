@@ -1,0 +1,1716 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoLocalizador | Mapa + Email Automático</title>
+    <meta name="description" content="Detecta tu ubicación y envíala automáticamente por correo electrónico cada vez que se actualice.">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <style>
+        /* ── RESET ─────────────────────────── */
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --bg:        #0a0e1a;
+            --surface:   #111827;
+            --surface-2: #1c2537;
+            --surface-3: #243047;
+            --border:    rgba(255,255,255,0.07);
+            --accent:    #6366f1;
+            --accent-l:  #818cf8;
+            --glow:      rgba(99,102,241,0.35);
+            --success:   #10b981;
+            --error:     #ef4444;
+            --gmail:     #ea4335;
+            --text:      #f1f5f9;
+            --muted:     #94a3b8;
+            --r:         0.75rem;
+            --ease:      cubic-bezier(0.4,0,0.2,1);
+        }
+
+        html, body {
+            height: 100%;
+            font-family: 'Inter', sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            overflow: hidden;
+        }
+
+        /* ── LAYOUT ─────────────────────────── */
+        .app {
+            display: grid;
+            grid-template-columns: 390px 1fr;
+            height: 100vh;
+        }
+
+        .panel {
+            background: var(--surface);
+            border-right: 1px solid var(--border);
+            display: flex;
+            flex-direction: column;
+            padding: 1.4rem 1.25rem;
+            gap: 0.9rem;
+            overflow-y: auto;
+            position: relative;
+            z-index: 10;
+            box-shadow: 4px 0 40px rgba(0,0,0,0.4);
+        }
+
+        .panel::before {
+            content: '';
+            position: absolute;
+            top: -80px; left: -80px;
+            width: 300px; height: 300px;
+            background: radial-gradient(circle, rgba(99,102,241,0.1) 0%, transparent 70%);
+            pointer-events: none;
+        }
+
+        #map { width: 100%; height: 100%; background: #0d1117; }
+
+        /* ── HEADER ─────────────────────────── */
+        .header { display: flex; align-items: center; gap: 0.75rem; }
+
+        .header__icon {
+            width: 42px; height: 42px;
+            border-radius: 11px;
+            background: linear-gradient(135deg, var(--accent), #4f46e5);
+            display: flex; align-items: center; justify-content: center;
+            box-shadow: 0 0 18px var(--glow);
+            flex-shrink: 0;
+            animation: float 3s ease-in-out infinite;
+        }
+        .header__icon svg { width: 20px; height: 20px; fill: #fff; }
+
+        @keyframes float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+
+        .header__text h1 {
+            font-size: 1.2rem; font-weight: 700; letter-spacing: -0.02em;
+            background: linear-gradient(135deg, #fff 0%, var(--accent-l) 100%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+        }
+        .header__text p { font-size: 0.7rem; color: var(--muted); margin-top: 0.1rem; }
+
+        /* ── DIVIDER ────────────────────────── */
+        .divider { height: 1px; background: var(--border); flex-shrink: 0; }
+
+        /* ── STATUS BOX ─────────────────────── */
+        .status-box {
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--r);
+            padding: 1.1rem;
+            min-height: 100px;
+            display: flex; align-items: center; justify-content: center;
+            transition: border-color 0.4s var(--ease);
+            position: relative; overflow: hidden; flex-shrink: 0;
+        }
+        .status-box::before {
+            content: ''; position: absolute; inset: 0; border-radius: inherit;
+            opacity: 0; transition: opacity 0.4s;
+        }
+        .status-box.success { border-color: rgba(16,185,129,0.4); }
+        .status-box.success::before { background: radial-gradient(ellipse at center,rgba(16,185,129,0.08) 0%,transparent 70%); opacity:1; }
+        .status-box.error   { border-color: rgba(239,68,68,0.4); }
+        .status-box.error::before   { background: radial-gradient(ellipse at center,rgba(239,68,68,0.08) 0%,transparent 70%); opacity:1; }
+        .status-box.loading { border-color: rgba(99,102,241,0.4); }
+        .status-box.loading::before { background: radial-gradient(ellipse at center,rgba(99,102,241,0.08) 0%,transparent 70%); opacity:1; }
+
+        /* idle */
+        .s-idle { text-align: center; }
+        .s-idle__emoji { font-size: 1.6rem; display: block; margin-bottom: 0.35rem; }
+        .s-idle__text  { color: var(--muted); font-size: 0.78rem; line-height: 1.5; }
+
+        /* loading */
+        .s-loading { display: flex; flex-direction: column; align-items: center; gap: 0.8rem; }
+        .pulse-ring { width: 40px; height: 40px; position: relative; }
+        .pulse-ring::before, .pulse-ring::after {
+            content: ''; position: absolute; inset: 0;
+            border: 2px solid var(--accent); border-radius: 50%;
+            animation: pulse-out 1.6s ease-out infinite;
+        }
+        .pulse-ring::after { animation-delay: 0.8s; }
+        @keyframes pulse-out { 0% { transform: scale(0.5); opacity:1; } 100% { transform: scale(2); opacity:0; } }
+        .pulse-dot { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+        .pulse-dot::after { content: ''; width: 11px; height: 11px; background: var(--accent); border-radius: 50%; box-shadow: 0 0 10px var(--glow); }
+        .s-loading__text { color: var(--accent-l); font-size: 0.8rem; font-weight: 500; animation: blink 1.4s ease-in-out infinite; }
+        @keyframes blink { 0%,100% { opacity:1; } 50% { opacity:0.35; } }
+
+        /* error */
+        .s-error { text-align: center; }
+        .s-error__emoji { font-size: 1.6rem; display: block; margin-bottom: 0.35rem; }
+        .s-error__msg   { color: #fca5a5; font-size: 0.78rem; line-height: 1.5; }
+
+        /* success grid */
+        .result-grid { display: grid; gap: 0.48rem; width: 100%; }
+        .result-item {
+            display: flex; align-items: center; gap: 0.55rem;
+            background: rgba(255,255,255,0.03);
+            border: 1px solid rgba(255,255,255,0.05);
+            border-radius: 0.5rem; padding: 0.55rem 0.75rem;
+            animation: slide-in 0.35s var(--ease) both;
+        }
+        .result-item:nth-child(2) { animation-delay: 0.08s; }
+        .result-item:nth-child(3) { animation-delay: 0.16s; }
+        .result-item:nth-child(4) { animation-delay: 0.24s; }
+        @keyframes slide-in { from { opacity:0; transform:translateX(-8px); } to { opacity:1; transform:translateX(0); } }
+        .ri-icon { width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 0.8rem; flex-shrink: 0; }
+        .ri-lat { background: rgba(99,102,241,0.15); }
+        .ri-lng { background: rgba(16,185,129,0.15); }
+        .ri-acc { background: rgba(245,158,11,0.15); }
+        .ri-alt { background: rgba(16,185,129,0.12); }
+        .ri-ts  { background: rgba(148,163,184,0.1); }
+        .ri-label { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; margin-bottom: 0.1rem; }
+        .ri-value { font-size: 0.85rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+
+        /* ── BOTÓN DETECTAR ─────────────────── */
+        .btn {
+            display: flex; align-items: center; justify-content: center; gap: 0.5rem;
+            width: 100%; padding: 0.75rem;
+            font-family: inherit; font-size: 0.88rem; font-weight: 600; color: #fff;
+            background: linear-gradient(135deg, var(--accent), #4f46e5);
+            border: none; border-radius: var(--r); cursor: pointer;
+            transition: transform 0.3s var(--ease), box-shadow 0.3s var(--ease), opacity 0.3s;
+            box-shadow: 0 4px 18px rgba(99,102,241,0.4);
+            position: relative; overflow: hidden; flex-shrink: 0;
+        }
+        .btn::after { content: ''; position: absolute; inset: 0; background: linear-gradient(135deg,rgba(255,255,255,0.1),transparent); opacity:0; transition: opacity 0.3s; }
+        .btn:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 8px 26px rgba(99,102,241,0.55); }
+        .btn:hover:not(:disabled)::after { opacity:1; }
+        .btn:active:not(:disabled) { transform: translateY(0); }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+        .btn svg { width: 16px; height: 16px; fill: currentColor; flex-shrink: 0; }
+
+        /* ── SECCIÓN TÍTULO ─────────────────── */
+        .section-title {
+            display: flex; align-items: center; gap: 0.45rem;
+            font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.1em;
+            color: var(--muted); font-weight: 700;
+        }
+        .section-title svg { width: 12px; height: 12px; fill: var(--muted); }
+
+        /* ── EMAIL CONFIG CARD ──────────────── */
+        .email-card {
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--r);
+            padding: 1rem;
+            display: flex; flex-direction: column; gap: 0.7rem;
+            flex-shrink: 0;
+        }
+
+        /* toggle row */
+        .toggle-row {
+            display: flex; align-items: center; justify-content: space-between; gap: 0.75rem;
+        }
+        .toggle-label { font-size: 0.82rem; font-weight: 600; color: var(--text); }
+        .toggle-sub   { font-size: 0.68rem; color: var(--muted); margin-top: 0.15rem; }
+
+        .toggle-switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
+        .toggle-switch input { opacity:0; width:0; height:0; }
+        .slider {
+            position: absolute; cursor: pointer; inset: 0; border-radius: 999px;
+            background: var(--surface-3); border: 1px solid rgba(255,255,255,0.1);
+            transition: background 0.3s;
+        }
+        .slider::after {
+            content: ''; position: absolute;
+            width: 14px; height: 14px; background: #fff; border-radius: 50%;
+            left: 3px; top: 3px; transition: transform 0.3s;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+        }
+        .toggle-switch input:checked + .slider { background: var(--success); }
+        .toggle-switch input:checked + .slider::after { transform: translateX(18px); }
+
+        /* formulario */
+        .config-form {
+            display: none; flex-direction: column; gap: 0.6rem;
+            animation: expand 0.25s ease;
+        }
+        .config-form.open { display: flex; }
+        @keyframes expand { from { opacity:0; transform:scaleY(0.92); } to { opacity:1; transform:scaleY(1); } }
+
+        .field { display: flex; flex-direction: column; gap: 0.28rem; }
+        .field-label {
+            font-size: 0.63rem; text-transform: uppercase; letter-spacing: 0.07em;
+            color: var(--muted); font-weight: 700;
+        }
+        .field-input {
+            background: var(--surface-3); border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 0.45rem; color: var(--text);
+            font-family: inherit; font-size: 0.8rem; padding: 0.5rem 0.7rem;
+            outline: none; transition: border-color 0.25s; width: 100%;
+        }
+        .field-input:focus { border-color: var(--accent-l); }
+        .field-input::placeholder { color: var(--muted); opacity: 0.65; }
+
+        /* guía */
+        .guide-btn {
+            background: none; border: none; color: var(--accent-l);
+            font-family: inherit; font-size: 0.72rem; font-weight: 500;
+            cursor: pointer; text-align: left; text-decoration: underline;
+            text-underline-offset: 3px; padding: 0;
+        }
+
+        .guide-content {
+            background: rgba(99,102,241,0.06); border: 1px solid rgba(99,102,241,0.18);
+            border-radius: 0.5rem; padding: 0.75rem;
+            font-size: 0.72rem; color: var(--muted); line-height: 1.65; display: none;
+        }
+        .guide-content.open { display: block; }
+        .guide-content strong { color: var(--accent-l); }
+        .guide-content a { color: var(--accent-l); }
+        .guide-content ol { padding-left: 1.1rem; margin-top: 0.4rem; }
+        .guide-content li { margin-bottom: 0.2rem; }
+        .guide-content code {
+            background: rgba(255,255,255,0.06); padding: 2px 5px;
+            border-radius: 4px; font-size: 0.68rem; font-family: monospace;
+        }
+
+        /* botón guardar */
+        .btn-save {
+            display: flex; align-items: center; justify-content: center; gap: 0.4rem;
+            width: 100%; padding: 0.58rem;
+            font-family: inherit; font-size: 0.8rem; font-weight: 700; color: #fff;
+            background: var(--success); border: none; border-radius: 0.5rem;
+            cursor: pointer; transition: opacity 0.2s, transform 0.2s;
+        }
+        .btn-save:hover { opacity: 0.85; transform: translateY(-1px); }
+        .btn-save svg { width: 13px; height: 13px; fill: currentColor; }
+
+        /* estado del servicio */
+        .service-status {
+            display: flex; align-items: center; gap: 0.45rem;
+            font-size: 0.72rem; color: var(--muted);
+        }
+        .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+        .dot.ok  { background: var(--success); box-shadow: 0 0 6px rgba(16,185,129,0.5); }
+        .dot.off { background: var(--muted); }
+
+        /* ── GMAIL FALLBACK ─────────────────── */
+        .gmail-row {
+            display: flex; align-items: center; gap: 0.5rem; flex-shrink: 0;
+        }
+        .gmail-input {
+            flex: 1; background: var(--surface-3);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 0.5rem; color: var(--text);
+            font-family: inherit; font-size: 0.8rem; padding: 0.55rem 0.7rem;
+            outline: none; transition: border-color 0.25s; min-width: 0;
+        }
+        .gmail-input:focus { border-color: #ea4335; }
+        .gmail-input::placeholder { color: var(--muted); opacity: 0.65; }
+        .btn-gmail {
+            display: flex; align-items: center; gap: 0.4rem; flex-shrink: 0;
+            padding: 0.55rem 0.85rem;
+            font-family: inherit; font-size: 0.78rem; font-weight: 700; color: #fff;
+            background: linear-gradient(135deg, #ea4335, #c5221f);
+            border: none; border-radius: 0.5rem; cursor: pointer;
+            transition: transform 0.25s, box-shadow 0.25s, opacity 0.25s;
+            box-shadow: 0 3px 14px rgba(234,67,53,0.35);
+        }
+        .btn-gmail:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(234,67,53,0.5); }
+        .btn-gmail:disabled { opacity: 0.35; cursor: not-allowed; }
+        .btn-gmail svg { width: 14px; height: 14px; fill: currentColor; }
+        .gmail-hint { font-size: 0.67rem; color: var(--muted); }
+
+        /* ── PANEL FOOTER ───────────────────── */
+        .panel-footer { margin-top: auto; font-size: 0.67rem; color: var(--muted); text-align: center; line-height: 1.6; flex-shrink: 0; }
+        .panel-footer a { color: var(--accent-l); text-decoration: none; }
+        .panel-footer a:hover { text-decoration: underline; }
+
+        /* ── MAP OVERLAY ────────────────────── */
+        .map-wrap { position: relative; }
+        .map-overlay {
+            position: absolute; inset: 0;
+            background: rgba(10,14,26,0.82);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 1rem; z-index: 1000; backdrop-filter: blur(6px);
+            transition: opacity 0.5s var(--ease);
+        }
+        .map-overlay.hidden { opacity: 0; pointer-events: none; }
+        .map-overlay__icon  { font-size: 3rem; animation: float 3s ease-in-out infinite; }
+        .map-overlay__title {
+            font-size: 1.3rem; font-weight: 700;
+            background: linear-gradient(135deg,#fff 0%,var(--accent-l) 100%);
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+        }
+        .map-overlay__sub { color: var(--muted); font-size: 0.83rem; }
+
+        /* ── LEAFLET DARK ───────────────────── */
+        .custom-marker {
+            width: 18px; height: 18px; background: var(--accent);
+            border: 3px solid #fff; border-radius: 50%;
+            box-shadow: 0 0 0 4px rgba(99,102,241,0.35), 0 4px 12px rgba(0,0,0,0.5);
+        }
+        .leaflet-tile { filter: brightness(0.6) saturate(0.65) hue-rotate(20deg); }
+        .leaflet-popup-content-wrapper {
+            background: var(--surface) !important; border: 1px solid var(--border) !important;
+            color: var(--text) !important; border-radius: 0.6rem !important;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5) !important;
+            font-family: 'Inter', sans-serif !important; font-size: 0.8rem !important;
+        }
+        .leaflet-popup-tip { background: var(--surface) !important; }
+        .leaflet-popup-close-button { color: var(--muted) !important; }
+        .leaflet-control-zoom a { background: var(--surface) !important; color: var(--text) !important; border-color: var(--border) !important; }
+        .leaflet-control-zoom a:hover { background: var(--surface-2) !important; }
+
+        /* ── TOASTS ─────────────────────────── */
+        .toast-wrap {
+            position: fixed; bottom: 1.5rem; right: 1.5rem;
+            display: flex; flex-direction: column; gap: 0.5rem;
+            z-index: 9999; pointer-events: none;
+        }
+        .toast {
+            display: flex; align-items: center; gap: 0.55rem;
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: var(--r); padding: 0.7rem 0.95rem;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+            font-size: 0.8rem; font-weight: 500; min-width: 230px;
+            animation: toast-in 0.35s ease both; pointer-events: all;
+        }
+        .toast.ok  { border-color: rgba(16,185,129,0.4); }
+        .toast.err { border-color: rgba(239,68,68,0.4); }
+        .toast.inf { border-color: rgba(99,102,241,0.4); }
+        @keyframes toast-in { from { opacity:0; transform:translateX(16px); } to { opacity:1; transform:translateX(0); } }
+
+        /* ── CÁMARA ──────────────────────────── */
+        .cam-section {
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--r);
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        /* video preview oculto — solo para captura */
+        #cam-video { display: none; }
+        #cam-canvas { display: none; }
+
+        /* foto capturada */
+        .cam-photo-wrap {
+            position: relative;
+            display: none;
+            background: #000;
+            border-radius: var(--r) var(--r) 0 0;
+            overflow: hidden;
+        }
+        .cam-photo-wrap.visible { display: block; }
+
+        #cam-img {
+            width: 100%;
+            max-height: 180px;
+            object-fit: cover;
+            display: block;
+            border-radius: var(--r) var(--r) 0 0;
+            filter: brightness(0.95);
+        }
+
+        /* badge de coordenadas sobre la foto */
+        .cam-badge {
+            position: absolute;
+            bottom: 0; left: 0; right: 0;
+            background: linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 100%);
+            padding: 0.6rem 0.75rem 0.5rem;
+            font-size: 0.65rem;
+            color: rgba(255,255,255,0.85);
+            line-height: 1.55;
+            font-variant-numeric: tabular-nums;
+        }
+        .cam-badge strong { color: #fff; }
+
+        /* controles bajo la foto */
+        .cam-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            padding: 0.65rem 0.75rem;
+        }
+
+        .cam-status {
+            flex: 1;
+            font-size: 0.7rem;
+            color: var(--muted);
+            line-height: 1.4;
+        }
+        .cam-status.ok { color: var(--success); }
+        .cam-status.err { color: #fca5a5; }
+
+        .btn-cam-action {
+            display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0;
+            padding: 0.45rem 0.8rem;
+            font-family: inherit; font-size: 0.72rem; font-weight: 700; color: #fff;
+            background: linear-gradient(135deg, var(--accent), #4f46e5);
+            border: none; border-radius: 0.45rem; cursor: pointer;
+            transition: opacity 0.2s, transform 0.2s;
+        }
+        .btn-cam-action:hover { opacity: 0.85; transform: translateY(-1px); }
+        .btn-cam-action.download { background: linear-gradient(135deg, var(--success), #059669); }
+        .btn-cam-action svg { width: 13px; height: 13px; fill: currentColor; }
+
+        /* toggle cámara */
+        .cam-toggle-row {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0.65rem 0.75rem;
+            border-bottom: 1px solid var(--border);
+        }
+        .cam-toggle-label { font-size: 0.8rem; font-weight: 600; color: var(--text); }
+        .cam-toggle-sub   { font-size: 0.65rem; color: var(--muted); margin-top: 0.1rem; }
+
+        /* ── TEMPORIZADOR ───────────────────── */
+        .timer-card {
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--r);
+            padding: 0.85rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.7rem;
+            flex-shrink: 0;
+            transition: border-color 0.3s;
+        }
+        .timer-card.active { border-color: rgba(16,185,129,0.45); }
+
+        /* fila superior: icono + titulo + cuenta regresiva */
+        .timer-header {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+        }
+
+        /* anillo SVG animado */
+        .timer-ring-wrap {
+            position: relative;
+            width: 44px; height: 44px;
+            flex-shrink: 0;
+        }
+        .timer-ring-wrap svg {
+            position: absolute; inset: 0;
+            transform: rotate(-90deg);
+        }
+        .timer-ring-bg  { stroke: rgba(255,255,255,0.07); }
+        .timer-ring-arc {
+            stroke: var(--success);
+            stroke-linecap: round;
+            transition: stroke-dashoffset 0.9s linear;
+        }
+        .timer-ring-text {
+            position: absolute; inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.72rem; font-weight: 700;
+            color: var(--text); font-variant-numeric: tabular-nums;
+        }
+
+        .timer-info { flex: 1; min-width: 0; }
+        .timer-info__title { font-size: 0.82rem; font-weight: 600; color: var(--text); }
+        .timer-info__sub   { font-size: 0.65rem; color: var(--muted); margin-top: 0.1rem; }
+
+        /* controles de intervalo */
+        .timer-controls {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .timer-input {
+            width: 60px; flex-shrink: 0;
+            background: var(--surface-3);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 0.45rem;
+            color: var(--text); font-family: inherit; font-size: 0.85rem; font-weight: 700;
+            padding: 0.45rem 0.5rem; text-align: center; outline: none;
+            transition: border-color 0.25s;
+        }
+        .timer-input:focus { border-color: var(--success); }
+
+        .timer-unit-select {
+            flex: 1;
+            background: var(--surface-3);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 0.45rem;
+            color: var(--text); font-family: inherit; font-size: 0.8rem;
+            padding: 0.45rem 0.5rem; outline: none; cursor: pointer;
+            transition: border-color 0.25s;
+        }
+        .timer-unit-select:focus { border-color: var(--success); }
+        .timer-unit-select option { background: var(--surface-3); }
+
+        .btn-timer {
+            display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0;
+            padding: 0.48rem 0.85rem;
+            font-family: inherit; font-size: 0.78rem; font-weight: 700; color: #fff;
+            background: linear-gradient(135deg, var(--success), #059669);
+            border: none; border-radius: 0.45rem; cursor: pointer;
+            transition: opacity 0.2s, transform 0.2s, background 0.3s;
+        }
+        .btn-timer:hover { opacity: 0.88; transform: translateY(-1px); }
+        .btn-timer.stop { background: linear-gradient(135deg, #ef4444, #b91c1c); }
+        .btn-timer svg { width: 13px; height: 13px; fill: currentColor; }
+
+        /* ── MICRÓFONO ───────────────────────── */
+        .mic-section {
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            border-radius: var(--r);
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .mic-toggle-row {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0.65rem 0.75rem;
+            border-bottom: 1px solid var(--border);
+        }
+        .mic-toggle-label { font-size: 0.8rem; font-weight: 600; color: var(--text); }
+        .mic-toggle-sub   { font-size: 0.65rem; color: var(--muted); margin-top: 0.1rem; }
+
+        .mic-controls {
+            display: flex; align-items: center; gap: 0.55rem;
+            padding: 0.65rem 0.75rem;
+        }
+        .mic-status {
+            flex: 1; font-size: 0.7rem; color: var(--muted); line-height: 1.4;
+        }
+        .mic-status.ok  { color: var(--success); }
+        .mic-status.err { color: #fca5a5; }
+        .mic-status.rec { color: #f59e0b; }
+
+        /* anillo de grabación */
+        .mic-ring-wrap {
+            position: relative; width: 44px; height: 44px; flex-shrink: 0;
+            display: none;
+        }
+        .mic-ring-wrap.visible { display: block; }
+        .mic-ring-wrap svg { position: absolute; inset: 0; transform: rotate(-90deg); }
+        .mic-ring-bg  { stroke: rgba(255,255,255,0.07); }
+        .mic-ring-arc { stroke: #f59e0b; stroke-linecap: round; transition: stroke-dashoffset 0.9s linear; }
+        .mic-ring-text {
+            position: absolute; inset: 0;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 0.68rem; font-weight: 700; color: var(--text);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* botón grabar */
+        .btn-mic-action {
+            display: flex; align-items: center; gap: 0.35rem; flex-shrink: 0;
+            padding: 0.45rem 0.8rem;
+            font-family: inherit; font-size: 0.72rem; font-weight: 700; color: #fff;
+            background: linear-gradient(135deg, #f59e0b, #d97706);
+            border: none; border-radius: 0.45rem; cursor: pointer;
+            transition: opacity 0.2s, transform 0.2s;
+        }
+        .btn-mic-action:hover:not(:disabled) { opacity: 0.85; transform: translateY(-1px); }
+        .btn-mic-action:disabled { opacity: 0.38; cursor: not-allowed; }
+        .btn-mic-action.download { background: linear-gradient(135deg, var(--success), #059669); }
+        .btn-mic-action svg { width: 13px; height: 13px; fill: currentColor; }
+
+        /* audio player */
+        .mic-audio-wrap {
+            display: none; padding: 0 0.75rem 0.65rem;
+            flex-direction: column; gap: 0.4rem;
+        }
+        .mic-audio-wrap.visible { display: flex; }
+        .mic-audio-wrap audio {
+            width: 100%; height: 32px;
+            border-radius: 0.4rem;
+            outline: none;
+            accent-color: #f59e0b;
+        }
+        .mic-audio-info {
+            font-size: 0.63rem; color: var(--muted); text-align: center;
+        }
+
+        /* pulso de grabación */
+        @keyframes mic-pulse {
+            0%,100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.55); }
+            50%      { box-shadow: 0 0 0 8px rgba(245,158,11,0); }
+        }
+        .btn-mic-action.recording { animation: mic-pulse 1s ease-in-out infinite; }
+
+        /* ── WAKELOCK (pantalla encendida) ────── */
+        .wakelock-row {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 0.55rem 0;
+            border-top: 1px solid var(--border);
+            margin-top: 0.1rem;
+        }
+        .wakelock-label { font-size: 0.75rem; color: var(--muted); }
+        .wakelock-status {
+            display: flex; align-items: center; gap: 0.35rem;
+            font-size: 0.65rem; color: var(--muted);
+        }
+        .wakelock-status .dot { width: 6px; height: 6px; }
+
+        /* ── RESPONSIVE ─────────────────────── */
+        @media (max-width: 700px) {
+            html,body { overflow: auto; }
+            .app { grid-template-columns: 1fr; grid-template-rows: auto 50vh; height: auto; min-height: 100vh; }
+            .panel { border-right: none; border-bottom: 1px solid var(--border); }
+            #map { min-height: 50vh; }
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+
+    <!-- ═══ PANEL ═══════════════════════════ -->
+    <aside class="panel">
+
+        <!-- Header -->
+        <header class="header">
+            <div class="header__icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z"/></svg>
+            </div>
+            <div class="header__text">
+                <h1>GeoLocalizador</h1>
+                <p>Ubicación en tiempo real · Email automático</p>
+            </div>
+        </header>
+
+        <div class="divider"></div>
+
+        <!-- Status box -->
+        <div class="status-box" id="status-box" role="status" aria-live="polite" aria-atomic="true">
+            <div class="s-idle" id="st-idle">
+                <span class="s-idle__emoji">🌍</span>
+                <p class="s-idle__text">Pulsa el botón para detectar tu ubicación.</p>
+            </div>
+            <div class="s-loading" id="st-loading" style="display:none;" aria-hidden="true">
+                <div class="pulse-ring"><div class="pulse-dot"></div></div>
+                <span class="s-loading__text">Localizando…</span>
+            </div>
+            <div class="result-grid" id="st-success" style="display:none;" aria-hidden="true">
+                <div class="result-item">
+                    <div class="ri-icon ri-lat">🔵</div>
+                    <div><div class="ri-label">Latitud</div><div class="ri-value" id="val-lat">—</div></div>
+                </div>
+                <div class="result-item">
+                    <div class="ri-icon ri-lng">🟢</div>
+                    <div><div class="ri-label">Longitud</div><div class="ri-value" id="val-lng">—</div></div>
+                </div>
+                <div class="result-item">
+                    <div class="ri-icon ri-acc">🎯</div>
+                    <div><div class="ri-label">Precisión</div><div class="ri-value" id="val-acc">—</div></div>
+                </div>
+                <div class="result-item">
+                    <div class="ri-icon ri-alt">⛰️</div>
+                    <div><div class="ri-label">Altitud (msnm)</div><div class="ri-value" id="val-alt">—</div></div>
+                </div>
+                <div class="result-item">
+                    <div class="ri-icon ri-ts">🕐</div>
+                    <div><div class="ri-label">Hora</div><div class="ri-value" id="val-ts">—</div></div>
+                </div>
+            </div>
+            <div class="s-error" id="st-error" style="display:none;" aria-hidden="true">
+                <span class="s-error__emoji">⚠️</span>
+                <p class="s-error__msg" id="val-error">Error desconocido.</p>
+            </div>
+        </div>
+
+        <!-- Botón ubicación -->
+        <button class="btn" id="btn-geo" onclick="obtenerUbicacion()">
+            <svg viewBox="0 0 24 24"><path d="M12 8c-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm8.94 3A8.994 8.994 0 0 0 13 3.06V1h-2v2.06A8.994 8.994 0 0 0 3.06 11H1v2h2.06A8.994 8.994 0 0 0 11 20.94V23h2v-2.06A8.994 8.994 0 0 0 20.94 13H23v-2h-2.06zM12 19c-3.87 0-7-3.13-7-7s3.13-7 7-7 7 3.13 7 7-3.13 7-7 7z"/></svg>
+            <span id="btn-text">Detectar mi ubicación</span>
+        </button>
+
+        <div class="divider"></div>
+
+        <!-- ═══ TEMPORIZADOR ══════════════════════ -->
+        <div class="section-title">
+            <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm.5 5v5.25l4.5 2.67-.75 1.23L11 13V7h1.5z" fill="currentColor"/></svg>
+            Rastreo automático
+        </div>
+
+        <div class="timer-card" id="timer-card">
+            <div class="timer-header">
+                <div class="timer-ring-wrap">
+                    <svg width="44" height="44" viewBox="0 0 44 44">
+                        <circle class="timer-ring-bg"  cx="22" cy="22" r="18" fill="none" stroke-width="3"/>
+                        <circle class="timer-ring-arc" id="timer-arc" cx="22" cy="22" r="18" fill="none" stroke-width="3"
+                            stroke-dasharray="113.1" stroke-dashoffset="113.1"/>
+                    </svg>
+                    <div class="timer-ring-text" id="timer-ring-txt">—</div>
+                </div>
+                <div class="timer-info">
+                    <div class="timer-info__title">Actualizar cada…</div>
+                    <div class="timer-info__sub" id="timer-sub">Desactivado</div>
+                </div>
+            </div>
+            <div class="timer-controls">
+                <input class="timer-input" id="timer-val" type="number" min="5" max="3600" value="30">
+                <select class="timer-unit-select" id="timer-unit">
+                    <option value="1">segundos</option>
+                    <option value="60" selected>minutos</option>
+                    <option value="3600">horas</option>
+                </select>
+                <button class="btn-timer" id="btn-timer" onclick="toggleTimer()">
+                    <svg id="timer-btn-icon" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>
+                    <span id="timer-btn-txt">Iniciar</span>
+                </button>
+            </div>
+
+            <!-- Mantener pantalla encendida -->
+            <div class="wakelock-row">
+                <label class="wakelock-label" for="toggle-wake">
+                    💡 Mantener pantalla encendida
+                </label>
+                <div style="display:flex;align-items:center;gap:0.6rem">
+                    <div class="wakelock-status">
+                        <span class="dot off" id="wake-dot"></span>
+                        <span id="wake-label">Apagado</span>
+                    </div>
+                    <label class="toggle-switch" style="width:34px;height:19px;">
+                        <input type="checkbox" id="toggle-wake" onchange="onToggleWakeLock(this.checked)">
+                        <span class="slider"></span>
+                    </label>
+                </div>
+            </div>
+
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ═══ EMAIL AUTOMÁTICO ═══════════════ -->
+        <div class="section-title">
+            <svg viewBox="0 0 24 24"><path d="M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 4-8 5-8-5V6l8 5 8-5v2z"/></svg>
+            Envío automático de email
+        </div>
+
+
+        <div class="email-card">
+            <!-- Toggle on/off -->
+            <div class="toggle-row">
+                <div>
+                    <div class="toggle-label">Enviar al actualizar ubicación</div>
+                    <div class="toggle-sub" id="toggle-sub">Configura EmailJS para activar</div>
+                </div>
+                <label class="toggle-switch" aria-label="Activar envío automático">
+                    <input type="checkbox" id="toggle-auto" onchange="onToggle(this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <!-- Indicador de estado del servicio -->
+            <div class="service-status" id="svc-status">
+                <span class="dot off" id="svc-dot"></span>
+                <span id="svc-label">Sin configurar</span>
+            </div>
+
+            <!-- Formulario EmailJS -->
+            <div class="config-form" id="config-form">
+
+                <button class="guide-btn" onclick="toggleGuide()">
+                    📖 ¿Cómo configurar EmailJS? (gratis, 5 min)
+                </button>
+
+                <div class="guide-content" id="guide-box">
+                    <strong>Pasos rápidos:</strong>
+                    <ol>
+                        <li>Ve a <a href="https://www.emailjs.com" target="_blank">emailjs.com</a> → crea cuenta gratis</li>
+                        <li><strong>Email Services</strong> → "Add Service" → elige Gmail → conecta tu cuenta</li>
+                        <li><strong>Email Templates</strong> → "Create Template"<br>
+                            En el <em>body</em> del template escribe:<br>
+                            <code>Lat: {{lat}} | Lng: {{lng}} | Precisión: {{accuracy}} | Altitud: {{altitude}} | Hora: {{timestamp}} | Mapa: {{maps_link}}</code>
+                        </li>
+                        <li><strong>Account → API Keys</strong> → copia la <strong>Public Key</strong></li>
+                        <li>Copia el <strong>Service ID</strong> y el <strong>Template ID</strong></li>
+                    </ol>
+                </div>
+
+                <div class="field">
+                    <label class="field-label" for="inp-email">📬 Correo de destino</label>
+                    <input class="field-input" id="inp-email" type="email" placeholder="tucorreo@gmail.com" autocomplete="email">
+                </div>
+                <div class="field">
+                    <label class="field-label" for="inp-pubkey">🔑 Public Key</label>
+                    <input class="field-input" id="inp-pubkey" type="text" placeholder="user_XXXXXXXXXXXX">
+                </div>
+                <div class="field">
+                    <label class="field-label" for="inp-service">⚙️ Service ID</label>
+                    <input class="field-input" id="inp-service" type="text" placeholder="service_XXXXXXX">
+                </div>
+                <div class="field">
+                    <label class="field-label" for="inp-template">📄 Template ID</label>
+                    <input class="field-input" id="inp-template" type="text" placeholder="template_XXXXXXX">
+                </div>
+
+                <button class="btn-save" onclick="guardarConfig()">
+                    <svg viewBox="0 0 24 24"><path d="M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z"/></svg>
+                    Guardar y activar
+                </button>
+            </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ═══ CÁMARA ══════════════════════════ -->
+        <div class="section-title">
+            <svg viewBox="0 0 24 24"><path d="M12 15.2A3.2 3.2 0 0 1 8.8 12 3.2 3.2 0 0 1 12 8.8 3.2 3.2 0 0 1 15.2 12 3.2 3.2 0 0 1 12 15.2M12 7a5 5 0 0 0-5 5 5 5 0 0 0 5 5 5 5 0 0 0 5-5 5 5 0 0 0-5-5m-7-1h2.5l1.83-2h5.34l1.83 2H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2" fill="currentColor"/></svg>
+            Foto automática
+        </div>
+
+        <div class="cam-section">
+            <!-- Toggle activar cámara -->
+            <div class="cam-toggle-row">
+                <div>
+                    <div class="cam-toggle-label">Tomar foto al detectar</div>
+                    <div class="cam-toggle-sub" id="cam-sub">Activa para capturar con la cámara</div>
+                </div>
+                <label class="toggle-switch" aria-label="Activar cámara">
+                    <input type="checkbox" id="toggle-cam" onchange="onToggleCam(this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <!-- Foto capturada -->
+            <div class="cam-photo-wrap" id="cam-photo-wrap">
+                <img id="cam-img" src="" alt="Foto capturada">
+                <div class="cam-badge" id="cam-badge"></div>
+            </div>
+
+            <!-- Controles -->
+            <div class="cam-controls">
+                <span class="cam-status" id="cam-status">Cámara desactivada</span>
+                <button class="btn-cam-action download" id="btn-download" onclick="descargarFoto()" style="display:none">
+                    <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7 7-7z"/></svg>
+                    Guardar
+                </button>
+            </div>
+        </div>
+
+        <!-- elementos ocultos de captura -->
+        <video id="cam-video" playsinline muted></video>
+        <canvas id="cam-canvas"></canvas>
+
+        <div class="divider"></div>
+
+        <!-- ═══ MICRÓFONO ═════════════════════════ -->
+        <div class="section-title">
+            <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.93V21h2v-3.07A7 7 0 0 0 19 11h-2z" fill="currentColor"/></svg>
+            Grabar audio (8 s)
+        </div>
+
+        <div class="mic-section">
+            <!-- Toggle activar micrófono -->
+            <div class="mic-toggle-row">
+                <div>
+                    <div class="mic-toggle-label">Activar micrófono</div>
+                    <div class="mic-toggle-sub" id="mic-sub">Activa para habilitar la grabación</div>
+                </div>
+                <label class="toggle-switch" aria-label="Activar micrófono">
+                    <input type="checkbox" id="toggle-mic" onchange="onToggleMic(this.checked)">
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <!-- Controles de grabación -->
+            <div class="mic-controls">
+                <!-- Anillo cuenta regresiva -->
+                <div class="mic-ring-wrap" id="mic-ring-wrap">
+                    <svg width="44" height="44" viewBox="0 0 44 44">
+                        <circle class="mic-ring-bg"  cx="22" cy="22" r="18" fill="none" stroke-width="3"/>
+                        <circle class="mic-ring-arc" id="mic-ring-arc" cx="22" cy="22" r="18" fill="none" stroke-width="3"
+                            stroke-dasharray="113.1" stroke-dashoffset="113.1"/>
+                    </svg>
+                    <div class="mic-ring-text" id="mic-ring-txt">8</div>
+                </div>
+
+                <span class="mic-status" id="mic-status">Micrófono desactivado</span>
+
+                <button class="btn-mic-action" id="btn-mic-record" onclick="iniciarGrabacion()" disabled>
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>
+                    Grabar
+                </button>
+            </div>
+
+            <!-- Reproductor del audio grabado -->
+            <div class="mic-audio-wrap" id="mic-audio-wrap">
+                <audio id="mic-audio" controls></audio>
+                <div class="mic-audio-info" id="mic-audio-info">Grabación de 8 s</div>
+                <button class="btn-mic-action download" id="btn-mic-download" onclick="descargarAudio()">
+                    <svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5m14-9h-4V3H9v6H5l7 7 7-7z"/></svg>
+                    Guardar audio
+                </button>
+            </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ═══ RESPALDO: ABRIR GMAIL ══════════ -->
+        <div class="section-title">
+            <svg viewBox="0 0 24 24"><path d="M24 5.457v13.909c0 .904-.732 1.636-1.636 1.636h-3.819V11.73L12 16.64l-6.545-4.91v9.273H1.636A1.636 1.636 0 0 1 0 19.366V5.457c0-2.023 2.309-3.178 3.927-1.964L5.455 4.64 12 9.548l6.545-4.91 1.528-1.145C21.69 2.28 24 3.434 24 5.457z" fill="#ea4335"/></svg>
+            Abrir Gmail manualmente
+        </div>
+
+        <div class="gmail-row">
+            <input class="gmail-input" id="inp-gmail-to" type="email" placeholder="correo@gmail.com" autocomplete="email" oninput="localStorage.setItem('geo_gmail',this.value)">
+            <button class="btn-gmail" id="btn-gmail" onclick="abrirGmail()" disabled>
+                <svg viewBox="0 0 24 24"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+                Enviar
+            </button>
+        </div>
+        <p class="gmail-hint">Solo disponible después de detectar la ubicación.</p>
+
+        <div class="divider"></div>
+
+        <footer class="panel-footer">
+            <p>Powered by <a href="https://leafletjs.com" target="_blank">Leaflet</a> + <a href="https://www.emailjs.com" target="_blank">EmailJS</a></p>
+            <p>© OpenStreetMap contributors</p>
+        </footer>
+
+    </aside>
+
+    <!-- ═══ MAPA ═══════════════════════════ -->
+    <main style="position:relative;">
+        <div class="map-overlay" id="map-overlay">
+            <span class="map-overlay__icon">🗺️</span>
+            <p class="map-overlay__title">Mapa listo</p>
+            <p class="map-overlay__sub">Detecta tu ubicación para centrarlo</p>
+        </div>
+        <div id="map"></div>
+    </main>
+
+</div>
+
+<!-- Toasts -->
+<div class="toast-wrap" id="toast-wrap" aria-live="polite"></div>
+
+<!-- Leaflet -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<!-- EmailJS -->
+<script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
+
+<script>
+/* ================================================================
+   CONSTANTES
+================================================================ */
+const LS_CFG   = 'geo_emailjs_cfg';
+const LS_GMAIL = 'geo_gmail';
+
+/* ================================================================
+   DOM
+================================================================ */
+const statusBox  = document.getElementById('status-box');
+const stIdle     = document.getElementById('st-idle');
+const stLoading  = document.getElementById('st-loading');
+const stSuccess  = document.getElementById('st-success');
+const stError    = document.getElementById('st-error');
+const valLat     = document.getElementById('val-lat');
+const valLng     = document.getElementById('val-lng');
+const valAcc     = document.getElementById('val-acc');
+const valTs      = document.getElementById('val-ts');
+const valError   = document.getElementById('val-error');
+const btnGeo     = document.getElementById('btn-geo');
+const btnText    = document.getElementById('btn-text');
+const mapOverlay = document.getElementById('map-overlay');
+const toggleAuto = document.getElementById('toggle-auto');
+const toggleSub  = document.getElementById('toggle-sub');
+const configForm = document.getElementById('config-form');
+const svcDot     = document.getElementById('svc-dot');
+const svcLabel   = document.getElementById('svc-label');
+const btnGmail   = document.getElementById('btn-gmail');
+const inpGmailTo = document.getElementById('inp-gmail-to');
+
+let ultimaUbicacion = null;
+
+/* ================================================================
+   MAPA
+================================================================ */
+const map = L.map('map').setView([4.711, -74.0721], 6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+    maxZoom: 19,
+}).addTo(map);
+
+const markerIcon = L.divIcon({
+    className: '',
+    html: '<div class="custom-marker"></div>',
+    iconSize: [18,18], iconAnchor: [9,9], popupAnchor: [0,-12],
+});
+
+let marker = null, circleLayer = null;
+
+/* ================================================================
+   ESTADOS UI
+================================================================ */
+function setUIState(state) {
+    [stIdle, stLoading, stSuccess, stError].forEach(el => {
+        el.style.display = 'none'; el.setAttribute('aria-hidden','true');
+    });
+    statusBox.className = 'status-box';
+    const map2 = {
+        idle:    { el: stIdle,    cls: '' },
+        loading: { el: stLoading, cls: 'loading' },
+        success: { el: stSuccess, cls: 'success' },
+        error:   { el: stError,   cls: 'error' },
+    };
+    const { el, cls } = map2[state] ?? map2.idle;
+    el.style.display = ''; el.removeAttribute('aria-hidden');
+    if (cls) statusBox.classList.add(cls);
+    const loading = state === 'loading';
+    btnGeo.disabled = loading;
+    btnText.textContent = loading ? 'Localizando…' : 'Actualizar ubicación';
+}
+
+/* ================================================================
+   GEOLOCALIZACIÓN
+================================================================ */
+function obtenerUbicacion() {
+    if (!navigator.geolocation) {
+        setUIState('error'); valError.textContent = 'Tu navegador no soporta geolocalización.'; return;
+    }
+    setUIState('loading');
+    navigator.geolocation.getCurrentPosition(onSuccess, onError, {
+        enableHighAccuracy: true, timeout: 12000, maximumAge: 0,
+    });
+}
+
+function onSuccess(pos) {
+    const lat  = pos.coords.latitude;
+    const lng  = pos.coords.longitude;
+    const acc  = Math.round(pos.coords.accuracy);
+    const hora = new Date().toLocaleTimeString('es-CO', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+
+    // Altitud (puede ser null si el dispositivo no la reporta)
+    const altRaw = pos.coords.altitude;
+    const altStr = (altRaw !== null && altRaw !== undefined)
+        ? Math.round(altRaw).toLocaleString('es-CO') + ' m'
+        : 'No disponible';
+
+    // Guardar estado
+    ultimaUbicacion = { lat, lng, acc, hora, alt: altRaw };
+
+    // Panel
+    valLat.textContent = lat.toFixed(7) + '°';
+    valLng.textContent = lng.toFixed(7) + '°';
+    valAcc.textContent = acc.toLocaleString('es-CO') + ' m';
+    document.getElementById('val-alt').textContent = altStr;
+    valTs.textContent  = hora;
+    setUIState('success');
+
+    // Habilitar botón Gmail
+    btnGmail.disabled = false;
+
+    // ── FOTO AUTOMÁTICA ──────────────────────────
+    if (document.getElementById('toggle-cam').checked) {
+        tomarFoto(lat, lng, acc, hora);
+    }
+
+    // Mapa
+    mapOverlay.classList.add('hidden');
+    if (marker)      map.removeLayer(marker);
+    if (circleLayer) map.removeLayer(circleLayer);
+    circleLayer = L.circle([lat,lng], {
+        radius: acc, color: '#6366f1', fillColor: '#6366f1', fillOpacity: 0.08, weight: 1.5,
+    }).addTo(map);
+    marker = L.marker([lat,lng], { icon: markerIcon }).addTo(map)
+        .bindPopup(`
+            <strong style="color:#818cf8">📍 Tu ubicación</strong><br>
+            <span style="color:#94a3b8">Lat:</span> ${lat.toFixed(6)}<br>
+            <span style="color:#94a3b8">Lng:</span> ${lng.toFixed(6)}<br>
+            <span style="color:#94a3b8">Precisión:</span> ±${acc} m<br>
+            <span style="color:#94a3b8">Altitud:</span> ${altStr}<br>
+            <a href="https://www.google.com/maps?q=${lat},${lng}" target="_blank" style="color:#818cf8">Ver en Google Maps ↗</a>
+        `, { maxWidth: 210 }).openPopup();
+    map.flyTo([lat,lng], 16, { duration: 1.8, easeLinearity: 0.3 });
+    setTimeout(() => map.invalidateSize(), 300);
+
+    // ── ENVÍO AUTOMÁTICO ──────────────────
+    if (toggleAuto.checked) {
+        enviarEmailAuto(lat, lng, acc, hora);
+    }
+}
+
+function onError(err) {
+    const msgs = { 1:'Permiso denegado. Habilita la ubicación en tu navegador.', 2:'Ubicación no disponible.', 3:'Tiempo agotado.' };
+    valError.textContent = msgs[err.code] ?? 'Error desconocido.';
+    setUIState('error');
+}
+
+/* ================================================================
+   EMAILJS — ENVÍO AUTOMÁTICO
+================================================================ */
+function enviarEmailAuto(lat, lng, acc, hora) {
+    const cfg = getCfg();
+    if (!cfg || !cfg.email || !cfg.pubkey || !cfg.service || !cfg.template) {
+        toast('err', '⚠️', 'Configura EmailJS para el envío automático.');
+        toggleAuto.checked = false;
+        actualizarServiceStatus();
+        return;
+    }
+
+    const mapsLink = `https://www.google.com/maps?q=${lat},${lng}`;
+    toast('inf', '📨', 'Enviando email…');
+
+    const altEmail = (lat !== null && ultimaUbicacion?.alt !== null && ultimaUbicacion?.alt !== undefined)
+        ? Math.round(ultimaUbicacion.alt) + ' m'
+        : 'No disponible';
+
+    emailjs.send(cfg.service, cfg.template, {
+        to_email:  cfg.email,
+        lat:       lat.toFixed(7),
+        lng:       lng.toFixed(7),
+        accuracy:  `±${acc} metros`,
+        altitude:  altEmail,
+        timestamp: hora,
+        maps_link: mapsLink,
+    })
+    .then(() => {
+        toast('ok', '✉️', `Email enviado a ${cfg.email}`);
+    })
+    .catch(err => {
+        console.error('EmailJS:', err);
+        toast('err', '❌', 'Error al enviar. Revisa las credenciales.');
+    });
+}
+
+/* ================================================================
+   CONFIGURACIÓN EmailJS
+================================================================ */
+const getCfg = () => { try { return JSON.parse(localStorage.getItem(LS_CFG) || 'null'); } catch { return null; } };
+
+function guardarConfig() {
+    const cfg = {
+        email:    document.getElementById('inp-email').value.trim(),
+        pubkey:   document.getElementById('inp-pubkey').value.trim(),
+        service:  document.getElementById('inp-service').value.trim(),
+        template: document.getElementById('inp-template').value.trim(),
+    };
+
+    if (!cfg.email || !cfg.pubkey || !cfg.service || !cfg.template) {
+        toast('err', '⚠️', 'Completa todos los campos.'); return;
+    }
+
+    localStorage.setItem(LS_CFG, JSON.stringify(cfg));
+    emailjs.init(cfg.pubkey);
+    toggleAuto.checked = true;
+    actualizarServiceStatus();
+    configForm.classList.remove('open');
+    toast('ok', '✅', 'Configuración guardada. Envío automático activo.');
+}
+
+function onToggle(checked) {
+    if (checked) {
+        configForm.classList.add('open');
+        const cfg = getCfg();
+        if (cfg?.pubkey) emailjs.init(cfg.pubkey);
+    } else {
+        configForm.classList.remove('open');
+    }
+    actualizarServiceStatus();
+}
+
+function actualizarServiceStatus() {
+    const cfg = getCfg();
+    const activo = toggleAuto.checked && cfg?.email && cfg?.pubkey;
+    svcDot.className   = 'dot ' + (activo ? 'ok' : 'off');
+    svcLabel.textContent = activo
+        ? `✅ Activo → ${cfg.email}`
+        : toggleAuto.checked ? 'Faltan credenciales' : 'Desactivado';
+    toggleSub.textContent = activo
+        ? `Enviará a ${cfg.email} en cada actualización`
+        : 'Configura EmailJS para activar';
+}
+
+function toggleGuide() {
+    document.getElementById('guide-box').classList.toggle('open');
+}
+
+/* ================================================================
+   GMAIL MANUAL
+================================================================ */
+function abrirGmail() {
+    if (!ultimaUbicacion) { alert('Detecta tu ubicación primero.'); return; }
+    const to = inpGmailTo.value.trim();
+    if (!to) { inpGmailTo.focus(); return; }
+    const { lat, lng, acc, hora } = ultimaUbicacion;
+    const mapsUrl = `https://www.google.com/maps?q=${lat},${lng}`;
+    const asunto  = encodeURIComponent(`📍 Mi ubicación — ${hora}`);
+    const altGmail = (ultimaUbicacion?.alt !== null && ultimaUbicacion?.alt !== undefined)
+        ? Math.round(ultimaUbicacion.alt) + ' m'
+        : 'No disponible';
+
+    const cuerpo  = encodeURIComponent(
+`Mi ubicación actual (${hora})
+
+🔵 Latitud:   ${lat.toFixed(7)}°
+🟢 Longitud:  ${lng.toFixed(7)}°
+🎯 Precisión: ±${acc} metros
+⛰️ Altitud:   ${altGmail}
+
+🗺️ Ver en Google Maps:
+${mapsUrl}
+
+---
+Enviado desde GeoLocalizador`);
+    window.open(`https://mail.google.com/mail/?view=cm&to=${encodeURIComponent(to)}&su=${asunto}&body=${cuerpo}`, '_blank', 'noopener');
+}
+
+/* ================================================================
+   WAKELOCK — Mantener pantalla encendida
+================================================================ */
+let wakeLock = null;
+
+const wakeDot   = document.getElementById('wake-dot');
+const wakeLabel = document.getElementById('wake-label');
+
+async function onToggleWakeLock(checked) {
+    if (checked) {
+        await adquirirWakeLock();
+    } else {
+        soltarWakeLock();
+    }
+}
+
+async function adquirirWakeLock() {
+    if (!('wakeLock' in navigator)) {
+        toast('err', '💡', 'Tu navegador no soporta WakeLock. Desactiva el bloqueo de pantalla manualmente.');
+        document.getElementById('toggle-wake').checked = false;
+        return;
+    }
+    try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeDot.className   = 'dot ok';
+        wakeLabel.textContent = 'Activo';
+        toast('ok', '💡', 'Pantalla se mantendrá encendida.');
+
+        // Si el usuario cambia de pestaña y vuelve, reactivar
+        wakeLock.addEventListener('release', () => {
+            if (document.getElementById('toggle-wake').checked) {
+                wakeLabel.textContent = 'Reactivando…';
+            }
+        });
+    } catch (err) {
+        toast('err', '💡', 'No se pudo mantener la pantalla: ' + err.message);
+        document.getElementById('toggle-wake').checked = false;
+    }
+}
+
+function soltarWakeLock() {
+    if (wakeLock) {
+        wakeLock.release();
+        wakeLock = null;
+    }
+    wakeDot.className   = 'dot off';
+    wakeLabel.textContent = 'Apagado';
+}
+
+// Reactivar WakeLock automáticamente cuando la pestaña vuelve al frente
+document.addEventListener('visibilitychange', async () => {
+    const toggle = document.getElementById('toggle-wake');
+    if (document.visibilityState === 'visible' && toggle?.checked && !wakeLock) {
+        await adquirirWakeLock();
+    }
+});
+
+/* ================================================================
+   TEMPORIZADOR — Rastreo automático
+================================================================ */
+let timerInterval   = null;   // intervalo principal (1 s)
+let timerSegRestantes = 0;    // segundos que quedan
+let timerSegTotal     = 0;    // total del ciclo en segundos
+
+const timerArc     = document.getElementById('timer-arc');
+const timerRingTxt = document.getElementById('timer-ring-txt');
+const timerSub     = document.getElementById('timer-sub');
+const timerCard    = document.getElementById('timer-card');
+const btnTimer     = document.getElementById('btn-timer');
+const timerBtnTxt  = document.getElementById('timer-btn-txt');
+const timerBtnIcon = document.getElementById('timer-btn-icon');
+const CIRCUM       = 113.1;   // 2π × r=18
+
+function toggleTimer() {
+    if (timerInterval) {
+        detenerTimer();
+    } else {
+        iniciarTimer();
+    }
+}
+
+function iniciarTimer() {
+    const val  = parseInt(document.getElementById('timer-val').value, 10);
+    const unit = parseInt(document.getElementById('timer-unit').value, 10);
+
+    if (isNaN(val) || val < 1) {
+        toast('err', '⚠️', 'Ingresa un intervalo válido.'); return;
+    }
+
+    timerSegTotal     = val * unit;
+    timerSegRestantes = timerSegTotal;
+
+    // Disparar inmediatamente y luego en cada ciclo
+    obtenerUbicacion();
+
+    timerInterval = setInterval(() => {
+        timerSegRestantes--;
+
+        // Actualizar anillo y texto
+        const progreso = timerSegRestantes / timerSegTotal;
+        timerArc.style.strokeDashoffset = (CIRCUM * (1 - progreso)).toFixed(2);
+        timerRingTxt.textContent = formatSeg(timerSegRestantes);
+
+        if (timerSegRestantes <= 0) {
+            // Reiniciar ciclo → geolocalizar
+            timerSegRestantes = timerSegTotal;
+            obtenerUbicacion();
+        }
+    }, 1000);
+
+    // UI: modo activo
+    timerCard.classList.add('active');
+    btnTimer.classList.add('stop');
+    timerBtnTxt.textContent = 'Detener';
+    timerBtnIcon.innerHTML  = '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';  // pause icon
+    document.getElementById('timer-val').disabled  = true;
+    document.getElementById('timer-unit').disabled = true;
+
+    const unidad = document.getElementById('timer-unit');
+    const label  = unidad.options[unidad.selectedIndex].text;
+    timerSub.textContent = `Actualizando cada ${val} ${label}`;
+
+    toast('ok', '⏱️', `Rastreo cada ${val} ${label}`);
+}
+
+function detenerTimer() {
+    clearInterval(timerInterval);
+    timerInterval = null;
+
+    timerArc.style.strokeDashoffset = CIRCUM;
+    timerRingTxt.textContent = '—';
+    timerSub.textContent     = 'Desactivado';
+
+    timerCard.classList.remove('active');
+    btnTimer.classList.remove('stop');
+    timerBtnTxt.textContent = 'Iniciar';
+    timerBtnIcon.innerHTML  = '<path d="M8 5v14l11-7z"/>';  // play icon
+    document.getElementById('timer-val').disabled  = false;
+    document.getElementById('timer-unit').disabled = false;
+
+    toast('inf', '⏹️', 'Rastreo automático detenido.');
+}
+
+function formatSeg(seg) {
+    if (seg >= 3600) {
+        const h = Math.floor(seg / 3600);
+        const m = Math.floor((seg % 3600) / 60);
+        return `${h}h${m > 0 ? m + 'm' : ''}`;
+    }
+    if (seg >= 60) {
+        const m = Math.floor(seg / 60);
+        const s = seg % 60;
+        return `${m}:${String(s).padStart(2, '0')}`;
+    }
+    return `${seg}s`;
+}
+
+/* ================================================================
+   TOASTS
+================================================================ */
+function toast(type, icon, msg) {
+    const wrap = document.getElementById('toast-wrap');
+    const el   = document.createElement('div');
+    el.className = `toast ${type}`;
+    el.innerHTML = `<span>${icon}</span><span style="flex:1;color:var(--text)">${msg}</span>`;
+    wrap.appendChild(el);
+    setTimeout(() => {
+        el.style.transition = 'opacity 0.4s, transform 0.4s';
+        el.style.opacity    = '0';
+        el.style.transform  = 'translateX(16px)';
+        setTimeout(() => el.remove(), 400);
+    }, 4000);
+}
+
+/* ================================================================
+   CÁMARA — Captura automática
+================================================================ */
+let streamActivo = null;
+
+const camStatus    = document.getElementById('cam-status');
+const camPhotoWrap = document.getElementById('cam-photo-wrap');
+const camImg       = document.getElementById('cam-img');
+const camBadge     = document.getElementById('cam-badge');
+const camSub       = document.getElementById('cam-sub');
+const btnDownload  = document.getElementById('btn-download');
+const camVideo     = document.getElementById('cam-video');
+const camCanvas    = document.getElementById('cam-canvas');
+
+function onToggleCam(checked) {
+    if (checked) {
+        iniciarCamara();
+    } else {
+        detenerCamara();
+        camStatus.textContent = 'Cámara desactivada';
+        camStatus.className   = 'cam-status';
+        camSub.textContent    = 'Activa para capturar con la cámara';
+    }
+}
+
+async function iniciarCamara() {
+    camStatus.textContent = 'Solicitando permiso de cámara…';
+    camStatus.className   = 'cam-status';
+    try {
+        // Preferir cámara trasera en móviles
+        const constraints = {
+            video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+            audio: false
+        };
+        streamActivo = await navigator.mediaDevices.getUserMedia(constraints);
+        camVideo.srcObject = streamActivo;
+        await camVideo.play();
+        camStatus.textContent = '✅ Cámara lista — foto al detectar ubicación';
+        camStatus.className   = 'cam-status ok';
+        camSub.textContent    = 'Cámara activa (trasera)';
+        toast('ok', '📷', 'Cámara activada');
+    } catch (err) {
+        console.error('Cámara:', err);
+        document.getElementById('toggle-cam').checked = false;
+        camStatus.textContent = '❌ ' + (err.name === 'NotAllowedError'
+            ? 'Permiso denegado. Habilita la cámara en el navegador.'
+            : 'Cámara no disponible.');
+        camStatus.className = 'cam-status err';
+        camSub.textContent  = 'Error al acceder a la cámara';
+        toast('err', '📷', 'No se pudo acceder a la cámara.');
+    }
+}
+
+function detenerCamara() {
+    if (streamActivo) {
+        streamActivo.getTracks().forEach(t => t.stop());
+        streamActivo = null;
+    }
+    camVideo.srcObject = null;
+}
+
+function tomarFoto(lat, lng, acc, hora) {
+    if (!streamActivo) return;
+
+    // Tamaño del canvas igual al video
+    const w = camVideo.videoWidth  || 1280;
+    const h = camVideo.videoHeight || 720;
+    camCanvas.width  = w;
+    camCanvas.height = h;
+
+    const ctx = camCanvas.getContext('2d');
+
+    // Capturar frame del video
+    ctx.drawImage(camVideo, 0, 0, w, h);
+
+    // — Watermark: banda inferior con datos —
+    const bandH = Math.round(h * 0.16);
+    const grad  = ctx.createLinearGradient(0, h - bandH, 0, h);
+    grad.addColorStop(0, 'rgba(0,0,0,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.78)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, h - bandH, w, bandH);
+
+    const fs = Math.round(w * 0.025);   // tamaño de fuente proporcional
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.font      = `${fs}px Inter, sans-serif`;
+    const pad = Math.round(w * 0.018);
+    ctx.fillText(`📍 ${lat.toFixed(6)}°, ${lng.toFixed(6)}°  |±${acc}m`, pad, h - Math.round(bandH * 0.55));
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.font      = `${Math.round(fs * 0.78)}px Inter, sans-serif`;
+    ctx.fillText(`GeoLocalizador • ${hora}`, pad, h - Math.round(bandH * 0.18));
+
+    // Convertir a imagen
+    const dataUrl = camCanvas.toDataURL('image/jpeg', 0.88);
+    camImg.src    = dataUrl;
+    camPhotoWrap.classList.add('visible');
+    btnDownload.style.display  = 'flex';
+    btnDownload.dataset.url    = dataUrl;
+    btnDownload.dataset.nombre = `ubicacion_${hora.replace(/:/g,'-')}.jpg`;
+
+    camStatus.textContent = `✅ Foto capturada a las ${hora}`;
+    camStatus.className   = 'cam-status ok';
+
+    // Actualizar badge en overlay
+    const altStr = (ultimaUbicacion?.alt != null) ? ` • ⛰️ ${Math.round(ultimaUbicacion.alt)} m` : '';
+    camBadge.innerHTML = `<strong>📍</strong> ${lat.toFixed(6)}°, ${lng.toFixed(6)}°${altStr}<br>⏰ ${hora} &nbsp;·&nbsp; ±${acc} m`;
+
+    toast('ok', '📸', '¡Foto capturada!');
+}
+
+function descargarFoto() {
+    const a   = document.createElement('a');
+    a.href    = btnDownload.dataset.url;
+    a.download = btnDownload.dataset.nombre || 'foto_ubicacion.jpg';
+    a.click();
+}
+
+/* ================================================================
+   MICRÓFONO — Grabación de 8 segundos
+================================================================ */
+const MIC_DURACION = 8; // segundos
+const MIC_CIRCUM   = 113.1;
+
+let micStream       = null;
+ let micRecorder    = null;
+ let micChunks      = [];
+ let micTimerId     = null;
+ let micSegRestantes = MIC_DURACION;
+ let micBlobURL     = null;
+
+const micStatus    = document.getElementById('mic-status');
+const micSub       = document.getElementById('mic-sub');
+const micRingWrap  = document.getElementById('mic-ring-wrap');
+const micRingArc   = document.getElementById('mic-ring-arc');
+const micRingTxt   = document.getElementById('mic-ring-txt');
+const micAudioWrap = document.getElementById('mic-audio-wrap');
+const micAudio     = document.getElementById('mic-audio');
+const micAudioInfo = document.getElementById('mic-audio-info');
+const btnMicRecord = document.getElementById('btn-mic-record');
+const btnMicDl     = document.getElementById('btn-mic-download');
+
+function onToggleMic(checked) {
+    if (checked) {
+        iniciarMic();
+    } else {
+        detenerMic();
+        micStatus.textContent  = 'Micrófono desactivado';
+        micStatus.className    = 'mic-status';
+        micSub.textContent     = 'Activa para habilitar la grabación';
+        btnMicRecord.disabled  = true;
+    }
+}
+
+async function iniciarMic() {
+    micStatus.textContent = 'Solicitando permiso de micrófono…';
+    micStatus.className   = 'mic-status';
+    try {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        micStatus.textContent = '✅ Micrófono listo — pulsa Grabar';
+        micStatus.className   = 'mic-status ok';
+        micSub.textContent    = 'Listo para grabar 8 segundos';
+        btnMicRecord.disabled = false;
+        toast('ok', '🎙️', 'Micrófono activado');
+    } catch (err) {
+        console.error('Mic:', err);
+        document.getElementById('toggle-mic').checked = false;
+        micStatus.textContent = '❌ ' + (err.name === 'NotAllowedError'
+            ? 'Permiso denegado. Habilita el micrófono en el navegador.'
+            : 'Micrófono no disponible.');
+        micStatus.className = 'mic-status err';
+        micSub.textContent  = 'Error al acceder al micrófono';
+        toast('err', '🎙️', 'No se pudo acceder al micrófono.');
+    }
+}
+
+function detenerMic() {
+    if (micStream) {
+        micStream.getTracks().forEach(t => t.stop());
+        micStream = null;
+    }
+    if (micTimerId) { clearInterval(micTimerId); micTimerId = null; }
+    resetMicRing();
+}
+
+function resetMicRing() {
+    micSegRestantes = MIC_DURACION;
+    micRingWrap.classList.remove('visible');
+    micRingArc.style.strokeDashoffset = MIC_CIRCUM;
+    micRingTxt.textContent = MIC_DURACION;
+}
+
+function iniciarGrabacion() {
+    if (!micStream) { toast('err', '🎙️', 'Activa el micrófono primero.'); return; }
+    if (micRecorder && micRecorder.state === 'recording') return;
+
+    // Limpiar grabación anterior
+    if (micBlobURL) { URL.revokeObjectURL(micBlobURL); micBlobURL = null; }
+    micChunks = [];
+    micAudioWrap.classList.remove('visible');
+    micAudio.src = '';
+
+    // Seleccionar formato soportado
+    const mimeType = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+        'audio/mp4',
+    ].find(m => MediaRecorder.isTypeSupported(m)) || '';
+
+    micRecorder = new MediaRecorder(micStream, mimeType ? { mimeType } : {});
+
+    micRecorder.ondataavailable = e => { if (e.data.size > 0) micChunks.push(e.data); };
+
+    micRecorder.onstop = () => {
+        const blob = new Blob(micChunks, { type: micRecorder.mimeType || 'audio/webm' });
+        micBlobURL = URL.createObjectURL(blob);
+        micAudio.src = micBlobURL;
+        const ext = (micRecorder.mimeType || '').includes('ogg') ? 'ogg'
+                  : (micRecorder.mimeType || '').includes('mp4')  ? 'mp4' : 'webm';
+        btnMicDl.dataset.ext  = ext;
+        const hora = new Date().toLocaleTimeString('es-CO', { hour:'2-digit', minute:'2-digit', second:'2-digit' });
+        btnMicDl.dataset.hora = hora.replace(/:/g,'-');
+        micAudioInfo.textContent = `🎙️ Grabación de ${MIC_DURACION} s — ${hora}`;
+        micAudioWrap.classList.add('visible');
+        micStatus.textContent = `✅ Grabación lista (${MIC_DURACION} s)`;
+        micStatus.className   = 'mic-status ok';
+        btnMicRecord.disabled = false;
+        btnMicRecord.classList.remove('recording');
+        btnMicRecord.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg> Grabar';
+        resetMicRing();
+        toast('ok', '🎙️', `¡Audio de ${MIC_DURACION} s grabado!`);
+    };
+
+    // Arrancar
+    micRecorder.start();
+    micSegRestantes = MIC_DURACION;
+    micRingWrap.classList.add('visible');
+    micRingArc.style.strokeDashoffset = MIC_CIRCUM;
+    micRingTxt.textContent = MIC_DURACION;
+    micStatus.textContent  = `🔴 Grabando… ${MIC_DURACION} s`;
+    micStatus.className    = 'mic-status rec';
+    btnMicRecord.classList.add('recording');
+    btnMicRecord.disabled  = true;
+    btnMicRecord.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg> Grabando…';
+
+    micTimerId = setInterval(() => {
+        micSegRestantes--;
+        const progreso = micSegRestantes / MIC_DURACION;
+        micRingArc.style.strokeDashoffset = (MIC_CIRCUM * (1 - progreso)).toFixed(2);
+        micRingTxt.textContent = micSegRestantes;
+        micStatus.textContent  = `🔴 Grabando… ${micSegRestantes} s`;
+
+        if (micSegRestantes <= 0) {
+            clearInterval(micTimerId);
+            micTimerId = null;
+            if (micRecorder && micRecorder.state === 'recording') micRecorder.stop();
+        }
+    }, 1000);
+}
+
+function descargarAudio() {
+    if (!micBlobURL) return;
+    const ext  = btnMicDl.dataset.ext  || 'webm';
+    const hora = btnMicDl.dataset.hora || 'audio';
+    const a    = document.createElement('a');
+    a.href     = micBlobURL;
+    a.download = `grabacion_${hora}.${ext}`;
+    a.click();
+}
+
+/* ================================================================
+   INICIALIZACIÓN
+================================================================ */
+(function init() {
+    const cfg = getCfg();
+    if (cfg) {
+        document.getElementById('inp-email').value    = cfg.email    || '';
+        document.getElementById('inp-pubkey').value   = cfg.pubkey   || '';
+        document.getElementById('inp-service').value  = cfg.service  || '';
+        document.getElementById('inp-template').value = cfg.template || '';
+        if (cfg.pubkey) emailjs.init(cfg.pubkey);
+        toggleAuto.checked = true;
+        configForm.classList.add('open');
+    }
+    const gmailSaved = localStorage.getItem(LS_GMAIL);
+    if (gmailSaved) inpGmailTo.value = gmailSaved;
+    inpGmailTo.addEventListener('input', () => localStorage.setItem(LS_GMAIL, inpGmailTo.value));
+    actualizarServiceStatus();
+})();
+</script>
+</body>
+</html>
